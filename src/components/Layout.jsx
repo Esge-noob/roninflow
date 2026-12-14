@@ -28,6 +28,7 @@ import { REVIEW_TYPES } from '../lib/reviews';
 import { DayPopupContext, ReviewPopupContext } from '../lib/dayPopup';
 import { DiaryDayModal } from '../views/Diary';
 import { fmtDate, fmtTime12 } from '../lib/stats';
+import { buildJournalCsv, downloadCsv } from '../lib/journalCsv';
 
 /** On the home-server copy: whether the PC is reachable. Returns null everywhere else (the PC answers 404). */
 function useReplicaStatus() {
@@ -165,6 +166,14 @@ export default function Layout({ route, crumbs, children }) {
       toast(e?.message || 'Couldn’t export backup');
     }
   };
+  const exportCsv = () => {
+    try {
+      downloadCsv(buildJournalCsv(state), `roninflow-journal-${new Date().toISOString().slice(0, 10)}.csv`);
+      toast('CSV exported');
+    } catch (e) {
+      toast(e?.message || 'Couldn’t export CSV');
+    }
+  };
   const importData = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -259,6 +268,7 @@ export default function Layout({ route, crumbs, children }) {
                 <button className="pop-item" onClick={() => { close(); setCurOpen(true); }}><Coins size={15} /> <span className="grow">Currency</span> <span className="muted" style={{ fontSize: 12 }}>{s.currency?.code || 'USD'}</span></button>
                 {!IS_DEMO && <button className="pop-item" onClick={() => { close(); setNetOpen(true); }}><Smartphone size={15} /> Phone & network access</button>}
                 <button className="pop-item" onClick={() => { close(); navigate('coach/settings'); }}><Settings size={15} /> Coach settings</button>
+                <button className="pop-item" onClick={() => { exportCsv(); close(); }}><Download size={15} /> Export journal (.csv)</button>
                 <button className="pop-item" onClick={() => { exportData(); close(); }}><Download size={15} /> Export backup (.json)</button>
                 <button className="pop-item" onClick={() => { fileRef.current?.click(); close(); }}><Upload size={15} /> Restore backup</button>
                 <div className="pop-sep" />

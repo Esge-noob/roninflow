@@ -8,6 +8,7 @@ import { Modal, ModalHead, Seg, useToast } from './ui';
 import { periodFromId, shiftPeriod, REVIEW_TYPES } from '../lib/reviews';
 import { fmtDate } from '../lib/stats';
 import { IS_DEMO } from '../lib/demoMode';
+import { buildJournalCsv, downloadCsv } from '../lib/journalCsv';
 
 /** What "this page" means for a route: { label, from?, to? } or null when the page can't be shared on its own. */
 export function pageScope(route, state) {
@@ -132,6 +133,14 @@ export default function ShareDialog({ route, onClose }) {
     } catch (e) { toast(e.message || 'Couldn’t build the snapshot'); }
     setBusy('');
   };
+  const snapshotCsv = () => {
+    try {
+      const csv = buildJournalCsv(state, { scope, anonymizeAccounts: true, hideMoney });
+      const slug = (scope.kind === 'page' ? label || 'page' : 'journal').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'journal';
+      downloadCsv(csv, `roninflow-${slug}-${new Date().toISOString().slice(0, 10)}.csv`);
+      toast('CSV downloaded');
+    } catch (e) { toast(e?.message || 'Couldn’t build the CSV'); }
+  };
   const turnOnFunnel = async () => {
     setBusy('funnel'); setFunnelMsg(null);
     try { const j = await (await fetch('/api/shares/funnel', { method: 'POST' })).json(); setFunnelMsg(j); await refresh(); } catch { setFunnelMsg({ ok: false, message: 'Couldn’t reach Tailscale.' }); }
@@ -198,9 +207,12 @@ export default function ShareDialog({ route, onClose }) {
         </section>
 
         <section className="share-sec">
-          <div className="share-sec-h"><Download size={15} /> <b>Snapshot file</b><span className="muted">— one file that opens in any browser, even when this computer is off; frozen as it is now, execution charts included (full screen and replay too)</span></div>
-          <label className="share-check"><input type="checkbox" className="cbx" checked={withTicks} onChange={(e) => setWithTicks(e.target.checked)} /> Include saved tick data, so replays go tick by tick <span className="muted">(about 0.5–1 MB per hour of ticks)</span></label>
-          <button className="btn" disabled={busy === 'snap'} onClick={snapshot}><Download size={14} /> {busy === 'snap' ? 'Building…' : `Download ${scope.kind === 'page' ? 'this page' : 'the whole journal'} as a file`}</button>
+          <div className="share-sec-h"><Download size={15} /> <b>Download as a file</b><span className="muted">— download as a CSV spreadsheet, or one interactive HTML file with charts and replay</span></div>
+          <label className="share-check"><input type="checkbox" className="cbx" checked={withTicks} onChange={(e) => setWithTicks(e.target.checked)} /> Include saved tick data in HTML file, so replays go tick by tick <span className="muted">(about 0.5–1 MB per hour of ticks)</span></label>
+          <div className="row gap8 wrap">
+            <button className="btn white" disabled={busy === 'snap'} onClick={snapshotCsv}><Download size={14} /> {`Download ${scope.kind === 'page' ? 'this page' : 'the whole journal'} as CSV (.csv)`}</button>
+            <button className="btn" disabled={busy === 'snap'} onClick={snapshot}><Download size={14} /> {busy === 'snap' ? 'Building…' : `Download ${scope.kind === 'page' ? 'this page' : 'the whole journal'} as HTML (.html)`}</button>
+          </div>
         </section>
 
         {links.length > 0 && (

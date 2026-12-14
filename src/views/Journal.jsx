@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { List, LayoutGrid, Calendar, Plus, Upload, EllipsisVertical, ArrowUp, ArrowDown, EyeOff, Check, Trash, Inbox as InboxIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { List, LayoutGrid, Calendar, Plus, Upload, Download, EllipsisVertical, ArrowUp, ArrowDown, EyeOff, Check, Trash, Inbox as InboxIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore, useAccountTrades } from '../store/store';
 import { AccountPicker, DateRange, Seg, Popover, Money, Confirm, useToast } from '../components/ui';
 import { FilterButton, applyFilters, EMPTY_FILTERS } from '../components/Filters';
@@ -8,6 +8,7 @@ import { PnlCalendar } from '../components/Calendar';
 import { useOpenDay } from '../lib/dayPopup';
 import ImportModal from '../components/ImportModal';
 import { inRange, sortByEntry, fmtDate, fmtTime12, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
+import { buildJournalCsv, downloadCsv } from '../lib/journalCsv';
 
 const COLS = [
   { id: 'symbol', label: 'Pair', get: (t) => t.symbol },
@@ -87,6 +88,7 @@ export default function Journal({ sub }) {
         <div className="sep-v" style={{ margin: '4px 6px' }} />
         <Seg value={view} onChange={setView} options={[{ value: 'list', label: 'List', icon: List }, { value: 'grid', label: 'Grid', icon: LayoutGrid }, { value: 'calendar', label: 'Calendar', icon: Calendar }]} />
         <div className="sep-v" style={{ margin: '4px 6px' }} />
+        <button className="btn" onClick={() => { downloadCsv(buildJournalCsv(state, { trades, preserveOrder: true }), `roninflow-trades-${new Date().toISOString().slice(0, 10)}.csv`); toast('CSV exported'); }} title="Download matching trades as CSV"><Download size={15} /> Export CSV</button>
         <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import</button>
         <button className="btn white" data-edit onClick={() => setAdding(true)}>Add trade <Plus size={17} /></button>
       </div>
