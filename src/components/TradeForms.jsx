@@ -1,7 +1,7 @@
 import { linkedTrades, shareTargets } from '../lib/linkedTrades';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Trash, Pencil, ImagePlus, Clock, Check, X, Plus, MessageCircle, ChevronLeft, ChevronRight, Link2 } from 'lucide-react';
+import { Trash, Pencil, ImagePlus, Clock, Check, X, Plus, MessageCircle, ChevronLeft, ChevronRight, Link2, Maximize, Download } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Modal, ModalHead, Drawer, Money, Stars, Seg, useToast, Confirm, fileToDataUrl } from './ui';
 import { computePnl, fmtDate, fmtTime12, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney } from '../lib/stats';
@@ -9,6 +9,7 @@ import { BlockerPicker, LabelListEditor } from './Playbook';
 import ExecChart from './ExecChart';
 import { askCoachAboutImage } from '../lib/askCoach';
 import { buildReviewContext } from '../lib/coach';
+import { imageUrl } from '../lib/imageStore';
 
 const SYMBOLS = Object.keys(POINT_VALUE);
 
@@ -194,10 +195,60 @@ function useWide() {
   return wide;
 }
 
+const isImageId = (s) => typeof s === 'string' && /^img_[a-z0-9_]{4,60}$/i.test(s);
+
+function useShotSrc(src) {
+  const [resolved, setResolved] = useState(() => (isImageId(src) ? null : src));
+  useEffect(() => {
+    if (!isImageId(src)) return undefined;
+    let live = true;
+    imageUrl(src).then((u) => { if (live) setResolved(u || ''); }).catch(() => { if (live) setResolved(''); });
+    return () => { live = false; };
+  }, [src]);
+  return isImageId(src) ? resolved : src;
+}
+
+function ShotThumb({ src }) {
+  const url = useShotSrc(src);
+  if (!url) return <span className="muted" style={{ fontSize: 12 }}>{url === null ? 'Loading…' : 'Missing'}</span>;
+  return <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />;
+}
+
+function TradeShotLightbox({ shots, index, symbol, onIndex, onClose, onAsk }) {
+  const raw = shots[index];
+  const url = useShotSrc(raw);
+  useEffect(() => {
+    const k = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+      else if (e.key === 'ArrowRight' && shots.length > 1) { e.preventDefault(); e.stopPropagation(); onIndex((index + 1) % shots.length); }
+      else if (e.key === 'ArrowLeft' && shots.length > 1) { e.preventDefault(); e.stopPropagation(); onIndex((index - 1 + shots.length) % shots.length); }
+    };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [index, shots.length, onClose, onIndex]);
+  if (!raw) return null;
+  return createPortal(
+    <div className="lightbox" style={{ zIndex: 200 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="row gap12" style={{ position: 'absolute', top: 16, left: 20, right: 20, color: '#fff', fontSize: 13 }}>
+        <span>{index + 1} / {shots.length}</span>
+        <span className="grow truncate" style={{ opacity: 0.8 }}>{symbol ? `${symbol} · Screenshot ${index + 1}` : `Screenshot ${index + 1}`}</span>
+        {url && <button type="button" className="btn xs lb-ask" data-edit onClick={() => onAsk(url)}><MessageCircle size={13} /> Ask coach about this chart</button>}
+        {url && <a className="icon-btn" style={{ color: '#fff' }} href={url} download={`trade-${(symbol || 'chart').toLowerCase()}-${index + 1}.jpg`} title="Download"><Download size={17} /></a>}
+        <button type="button" className="icon-btn" style={{ color: '#fff' }} onClick={onClose} title="Close"><X size={20} /></button>
+      </div>
+      {shots.length > 1 && <button type="button" className="lb-nav" style={{ left: 16 }} onClick={() => onIndex((index - 1 + shots.length) % shots.length)}><ChevronLeft size={26} /></button>}
+      {url ? <img src={url} alt="" style={{ maxWidth: 'calc(100vw - 140px)', maxHeight: 'calc(100vh - 90px)', boxShadow: '0 20px 60px rgba(0,0,0,.6)' }} /> : <div className="muted">Loading…</div>}
+      {shots.length > 1 && <button type="button" className="lb-nav" style={{ right: 16 }} onClick={() => onIndex((index + 1) % shots.length)}><ChevronRight size={26} /></button>}
+    </div>,
+    document.body,
+  );
+}
+
 export function TradeDrawer({ trade, onClose, siblings = null, onNavigate }) {
   const { state, updateTrade, deleteTrades } = useStore();
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
+  const [shot, setShot] = useState({ tradeId: null, idx: -1 });
   const toast = useToast();
   const fileRef = useRef(null);
   const live = useMemo(() => trade && state.trades.find((t) => t.id === trade.id), [trade, state.trades]);
@@ -259,8 +310,9 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate }) {
   };
   const addShots = async (e) => {
     const files = [...(e.target.files || [])];
-    const urls = await Promise.all(files.map((f) => fileToDataUrl(f)));
-    up({ screenshots: [...(t.screenshots || []), ...urls] });
+    if (!files.length) return;
+    const urls = (await Promise.all(files.map((f) => fileToDataUrl(f)))).filter(Boolean);
+    if (urls.length) up((cur) => ({ screenshots: [...(cur.screenshots || []), ...urls] }));
     e.target.value = '';
   };
   const Stat = ({ k, v }) => (
@@ -355,7 +407,16 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8 }}>
               {(t.screenshots || []).map((src, i) => (
                 <div key={i} style={{ position: 'relative' }}>
-                  <a href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ width: '100%', display: 'block', border: '1px solid var(--border)' }} /></a>
+                  <button
+                    type="button"
+                    className="gal-img"
+                    style={{ width: '100%', padding: 0, border: '1px solid var(--border)', cursor: 'pointer' }}
+                    onClick={() => setShot({ tradeId: t.id, idx: i })}
+                    title="View full size"
+                  >
+                    <ShotThumb src={src} />
+                    <span className="gal-zoom"><Maximize size={14} /></span>
+                  </button>
                   <button className="close-x" style={{ position: 'absolute', top: 6, right: 6 }} onClick={() => up({ screenshots: t.screenshots.filter((_, j) => j !== i) })}><X size={12} /></button>
                   <button className="btn xs shot-ask" data-edit onClick={() => askAboutShot(src)} title="Ask coach about this chart"><MessageCircle size={12} /> Ask coach</button>
                 </div>
@@ -381,6 +442,16 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate }) {
           )}
         </div>
       </Drawer>
+      {shot.tradeId === t.id && shot.idx >= 0 && shot.idx < (t.screenshots || []).length && (
+        <TradeShotLightbox
+          shots={t.screenshots || []}
+          index={shot.idx}
+          symbol={t.symbol}
+          onIndex={(idx) => setShot({ tradeId: t.id, idx })}
+          onClose={() => setShot({ tradeId: t.id, idx: -1 })}
+          onAsk={(src) => { setShot({ tradeId: t.id, idx: -1 }); askAboutShot(src); }}
+        />
+      )}
       <TradeFormModal open={edit} onClose={() => setEdit(false)} trade={t} />
       <Confirm open={del} title="Delete trade?" body="This trade will be permanently removed from your journal." onCancel={() => setDel(false)} onConfirm={() => { deleteTrades([t.id]); setDel(false); onClose(); toast('Trade deleted'); }} />
     </>

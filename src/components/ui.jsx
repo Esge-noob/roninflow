@@ -340,6 +340,7 @@ export function fileToDataUrl(file, max = 1400) {
       img.onerror = () => res(r.result);
       img.src = r.result;
     };
+    r.onerror = () => res(null);
     r.readAsDataURL(file);
   });
 }
