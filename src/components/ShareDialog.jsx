@@ -89,31 +89,47 @@ export default function ShareDialog({ route, onClose }) {
     } catch (e) { toast(e.message); }
     setBusy('');
   };
+  const downloadBlob = (blob, name) => {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
   const snapshot = async () => {
     setBusy('snap');
     if (IS_DEMO) { // no server on the demo site: the file is put together in this browser
       try {
         const { demoSnapshot } = await import('../lib/demoSnapshot');
         const { html, name } = await demoSnapshot(state, scope, label, hideMoney, withTicks);
-        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-        const a = Object.assign(document.createElement('a'), { href: url, download: name });
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        downloadBlob(new Blob([html], { type: 'text/html' }), name);
         toast('Snapshot downloaded — open it in any browser');
       } catch (e) { toast(e.message); }
       setBusy('');
       return;
     }
     try {
-      const r = await fetch('/api/shares/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, hideMoney, ticks: withTicks, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
-      if (!r.ok) throw new Error('Couldn’t build the snapshot');
-      const name = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'roninflow-snapshot.html';
-      const url = URL.createObjectURL(await r.blob());
-      const a = Object.assign(document.createElement('a'), { href: url, download: name });
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      toast('Snapshot downloaded — send the file to anyone');
-    } catch (e) { toast(e.message); }
+      if (server) {
+        const r = await fetch('/api/shares/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, hideMoney, ticks: withTicks, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+        const cd = r.headers.get('content-disposition') || '';
+        if (r.ok && cd.includes('attachment')) {
+          const name = cd.match(/filename="([^"]+)"/)?.[1] || 'roninflow-snapshot.html';
+          downloadBlob(await r.blob(), name);
+          toast('Snapshot downloaded — send the file to anyone');
+          setBusy('');
+          return;
+        }
+        if (!r.ok) {
+          const err = await r.json().catch(() => null);
+          throw new Error(err?.error || 'Couldn’t build the snapshot');
+        }
+      }
+      const { clientSnapshot } = await import('../lib/clientSnapshot');
+      const { html, name } = await clientSnapshot(state, scope, label, hideMoney);
+      downloadBlob(new Blob([html], { type: 'text/html' }), name);
+      toast('Snapshot downloaded — open it in any browser');
+    } catch (e) { toast(e.message || 'Couldn’t build the snapshot'); }
     setBusy('');
   };
   const turnOnFunnel = async () => {
@@ -131,7 +147,7 @@ export default function ShareDialog({ route, onClose }) {
     <Modal open onClose={onClose} width={640}>
       <ModalHead title="Share your journal" sub="A view-only link or file — account numbers are hidden and nothing can be changed" onClose={onClose} />
       <div className="modal-body share-body">
-        {!server && !IS_DEMO && <div className="share-warn">Sharing needs RoninFlow running on your computer (the app, Docker or a home server).</div>}
+        {!server && !IS_DEMO && <div className="share-warn">In browser-only mode you can download a snapshot file. Live links are served by RoninFlow on your computer (the app, Docker or a home server).</div>}
         {IS_DEMO && <div className="share-warn">In the demo you can download a snapshot file. Live links are served by RoninFlow on your computer (or home server), so they aren’t available here.</div>}
 
         <div className="field"><label className="label">What to share</label>
@@ -184,7 +200,7 @@ export default function ShareDialog({ route, onClose }) {
         <section className="share-sec">
           <div className="share-sec-h"><Download size={15} /> <b>Snapshot file</b><span className="muted">— one file that opens in any browser, even when this computer is off; frozen as it is now, execution charts included (full screen and replay too)</span></div>
           <label className="share-check"><input type="checkbox" className="cbx" checked={withTicks} onChange={(e) => setWithTicks(e.target.checked)} /> Include saved tick data, so replays go tick by tick <span className="muted">(about 0.5–1 MB per hour of ticks)</span></label>
-          <button className="btn" disabled={(!server && !IS_DEMO) || busy === 'snap'} onClick={snapshot}><Download size={14} /> {busy === 'snap' ? 'Building…' : `Download ${scope.kind === 'page' ? 'this page' : 'the whole journal'} as a file`}</button>
+          <button className="btn" disabled={busy === 'snap'} onClick={snapshot}><Download size={14} /> {busy === 'snap' ? 'Building…' : `Download ${scope.kind === 'page' ? 'this page' : 'the whole journal'} as a file`}</button>
         </section>
 
         {links.length > 0 && (

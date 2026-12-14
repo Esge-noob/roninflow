@@ -17,6 +17,8 @@ import { createMacroHandler } from './macro.js';
 import { createGexHandler, futuresFromCandles } from './gex.js';
 import { createNewsHandler } from './news.js';
 import { createConnectHandler } from './connect.js';
+import { createShareHandler } from './share.js';
+import { createSystemHandler } from './system.js';
 import { createVault } from './secrets.js';
 import path from 'node:path';
 import os from 'node:os';
@@ -388,15 +390,48 @@ export const LOGIN_PAGE = loginPage();
 
 /** Vite dev server: same data API (PC only). Phone access requires server.js. */
 export default function localApiPlugin() {
+  const root = path.resolve('.');
+  const distDir = path.join(root, 'dist');
   const dataDir = path.resolve('data');
+  const port = Number(process.env.PORT || 5173);
   const data = createDataHandler(dataDir);
-  const net = createNetHandler({ config: createConfig(dataDir), port: 5173, mode: 'dev' });
+  const net = createNetHandler({ config: createConfig(dataDir), port, mode: 'dev' });
   const vault = createVault(dataDir);
   const connect = createConnectHandler(dataDir, { vault });
   const candles = createCandleHandler(dataDir, { vault, tokenOk: () => true });
   const macro = createMacroHandler(dataDir);
   const gex = createGexHandler(dataDir, { vault, futuresAt: futuresFromCandles(candles) });
-  const readJournal = () => { try { const j = JSON.parse(fs.readFileSync(path.join(dataDir, 'journal.json'), 'utf8')); return j.state || j; } catch { return {}; } };
+  const readJournal = () => {
+    try { const cur = data.current().json; if (cur) return JSON.parse(cur); } catch { /* fall through */ }
+    try { const j = JSON.parse(fs.readFileSync(path.join(dataDir, 'journal.json'), 'utf8')); return j.state || j; } catch { return {}; }
+  };
+  const newestMtime = (p) => {
+    let t = 0;
+    if (!fs.existsSync(p)) return 0;
+    const st = fs.statSync(p);
+    if (st.isFile()) return st.mtimeMs;
+    for (const e of fs.readdirSync(p, { withFileTypes: true })) t = Math.max(t, newestMtime(path.join(p, e.name)));
+    return t;
+  };
+  let building = null;
+  const ensureBuilt = () => {
+    const built = fs.existsSync(path.join(distDir, 'index.html')) ? fs.statSync(path.join(distDir, 'index.html')).mtimeMs : 0;
+    const src = Math.max(newestMtime(path.join(root, 'src')), newestMtime(path.join(root, 'index.html')), newestMtime(path.join(root, 'vite.config.js')), newestMtime(path.join(root, 'public')));
+    if (built && src <= built) return Promise.resolve();
+    if (building) return building;
+    const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
+    if (!fs.existsSync(viteBin)) return Promise.reject(new Error('App bundle missing — run "npm run build" first.'));
+    building = new Promise((resolve, reject) => {
+      execFile(process.execPath, [viteBin, 'build'], { cwd: root, env: { ...process.env, NODE_ENV: 'production' }, maxBuffer: 10 * 1024 * 1024 }, (err, _out, errOut) => {
+        building = null;
+        if (err) reject(new Error(errOut || err.message || 'Build failed'));
+        else resolve();
+      });
+    });
+    return building;
+  };
+  const shares = createShareHandler({ dataDir, distDir, port, readState: readJournal, candles, ensureBuilt });
+  const system = createSystemHandler(root, dataDir);
   const news = createNewsHandler(dataDir, { vault, candles, macro, readTrades: () => readJournal().trades || [], readSettings: () => readJournal().settings || {} });
   news.start();
   const ctx = (req) => ({ loopback: isLocalPc(req) });
@@ -406,6 +441,9 @@ export default function localApiPlugin() {
     server.middlewares.use('/api/candles', (req, res) => candles(req, res));
     server.middlewares.use('/api/macro', (req, res) => (req.originalUrl?.startsWith('/api/macro/gex') ? gex(Object.assign(req, { url: req.originalUrl }), res) : req.originalUrl?.startsWith('/api/macro/news') ? news(Object.assign(req, { url: req.originalUrl }), res) : macro(req, res)));
     server.middlewares.use('/api/connect', (req, res) => connect(req, res, { trusted: true, loopback: true }));
+    server.middlewares.use('/api/shares', (req, res) => shares.api(Object.assign(req, { url: req.originalUrl || req.url }), res));
+    server.middlewares.use('/api/share', (req, res) => shares.publicApi(Object.assign(req, { url: req.originalUrl || req.url }), res));
+    server.middlewares.use('/api/system', (req, res) => system(Object.assign(req, { url: req.originalUrl || req.url }), res));
   };
   return { name: 'tj-local-api', configureServer: mount, configurePreviewServer: mount };
 }

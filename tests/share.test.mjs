@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sanitizeState, periodStart, createShareStore, isLive, tokenOk, isShareAsset, buildSnapshot, chartAllowed, embedCharts, embedTicks, sendShareChart } from '../share.js';
+import { sanitizeState, periodStart, createShareStore, isLive, tokenOk, isShareAsset, buildSnapshot, chartAllowed, embedCharts, embedTicks, sendShareChart, createShareHandler } from '../share.js';
 import zlib from 'node:zlib';
 import { createCandleHandler } from '../candles.js';
 
@@ -181,4 +181,46 @@ test('replays in shared views: saved ticks only, for the shared trade days; a sn
   assert.deepEqual(Object.keys(emb), [`MESZ6|${H}`]);
   assert.equal(JSON.parse(zlib.gunzipSync(Buffer.from(emb[`MESZ6|${H}`], 'base64'))).length, 2);
   assert.deepEqual(embedTicks(candles, data, 'UTC', 10), {}, 'within the size budget');
+});
+
+test('share snapshot API calls ensureBuilt and handles missing journal state', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-sh-data-'));
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-sh-dist-'));
+  let builtCalls = 0;
+  const { api } = createShareHandler({
+    dataDir,
+    distDir,
+    port: 5173,
+    readState: () => { throw new Error('ENOENT'); },
+    candles: { get: async () => null, lib: async () => Buffer.from('') },
+    ensureBuilt: async () => {
+      builtCalls += 1;
+      fs.mkdirSync(path.join(distDir, 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(distDir, 'index.html'), '<html><head><title>RoninFlow</title><link rel="stylesheet" href="/assets/app.css"></head><body><script type="module" src="/assets/app.js"></script></body></html>');
+      fs.writeFileSync(path.join(distDir, 'assets', 'app.css'), 'body{}');
+      fs.writeFileSync(path.join(distDir, 'assets', 'app.js'), 'console.log(1);');
+    },
+  });
+  const req = {
+    method: 'POST',
+    url: '/api/shares/snapshot',
+    on(ev, fn) {
+      if (ev === 'data') fn(JSON.stringify({ scope: { kind: 'all' }, label: 'Whole journal', hideMoney: false, charts: false, ticks: false }));
+      if (ev === 'end') fn();
+      return req;
+    },
+    destroy() {},
+  };
+  const headers = {};
+  let body = '';
+  const res = {
+    statusCode: 0,
+    setHeader(k, v) { headers[k.toLowerCase()] = v; },
+    end(chunk) { body = String(chunk || ''); },
+  };
+  await api(req, res);
+  assert.equal(builtCalls, 1);
+  assert.equal(res.statusCode, 200);
+  assert.match(headers['content-disposition'], /^attachment; filename="roninflow-journal-\d{4}-\d{2}-\d{2}\.html"$/);
+  assert.ok(body.includes('window.__RF_SNAPSHOT__='));
 });

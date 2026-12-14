@@ -149,11 +149,21 @@ export default function Layout({ route, crumbs, children }) {
   const initials = state.user.name.split(' ').map((x) => x[0]).join('').slice(0, 2).toUpperCase();
 
   const exportData = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `roninflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+    try {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), {
+        href: url,
+        download: `roninflow-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast('Backup downloaded');
+    } catch (e) {
+      toast(e?.message || 'Couldn’t export backup');
+    }
   };
   const importData = async (e) => {
     const f = e.target.files?.[0];

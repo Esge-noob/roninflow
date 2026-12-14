@@ -326,21 +326,23 @@ const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', 
 /** Files the shared page needs to load (the app's code and styles, fonts, icons). */
 export const isShareAsset = (url) => /^\/(assets\/[\w.-]+|favicon\.svg|icons\/[\w.-]+\.png)(\?.*)?$/.test(url);
 
-export function createShareHandler({ dataDir, distDir, port, readState, candles }) {
+export function createShareHandler({ dataDir, distDir, port, readState, candles, ensureBuilt }) {
   const store = createShareStore(dataDir);
   const meta = (link, extra = {}) => ({ token: link?.token, scope: link?.scope || { kind: 'all' }, label: link?.label || '', hideMoney: !!link?.hideMoney, createdAt: link?.createdAt || new Date().toISOString(), ...extra });
 
   const imgDir = path.join(dataDir, 'images');
+  const safeState = () => { try { return readState() || {}; } catch { return {}; } };
   /** Public: the shared view's data (…/state) and its screenshots (…/image/<id>). */
   async function publicApi(req, res) {
     const [, , , token, what, id] = req.url.split('?')[0].split('/');
     const link = tokenOk(token) ? store.get(token) : null;
     if (!isLive(link)) return send(res, 404, { error: link?.revoked ? 'revoked' : link ? 'expired' : 'not_found' });
-    if (what === 'image') return sendShareImage(res, imgDir, sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }), id);
-    if (what === 'candles' || what === 'lib' || what === 'ticks') return sendShareChart(res, candles, sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }), what, req.url);
+    const state = safeState();
+    if (what === 'image') return sendShareImage(res, imgDir, sanitizeState(state, link.scope, { hideMoney: link.hideMoney }), id);
+    if (what === 'candles' || what === 'lib' || what === 'ticks') return sendShareChart(res, candles, sanitizeState(state, link.scope, { hideMoney: link.hideMoney }), what, req.url);
     store.viewed(token);
-    const by = readState()?.user?.name;
-    return send(res, 200, { meta: meta(link, { sharedBy: by ? String(by).split(/\s+/)[0] : '' }), state: sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }) }, { 'X-Robots-Tag': 'noindex' });
+    const by = state?.user?.name;
+    return send(res, 200, { meta: meta(link, { sharedBy: by ? String(by).split(/\s+/)[0] : '' }), state: sanitizeState(state, link.scope, { hideMoney: link.hideMoney }) }, { 'X-Robots-Tag': 'noindex' });
   }
 
   /** Signed-in owner: manage links, Funnel, snapshots. */
@@ -354,12 +356,14 @@ export function createShareHandler({ dataDir, distDir, port, readState, candles 
       if (req.method === 'POST' && parts[2] === 'snapshot') {
         const b = await readBody(req);
         const scope = cleanScope(b.scope);
-        const by = readState()?.user?.name;
-        const data = sanitizeState(readState(), scope, { hideMoney: !!b.hideMoney });
+        const rawState = safeState();
+        const by = rawState?.user?.name;
+        const data = sanitizeState(rawState, scope, { hideMoney: !!b.hideMoney });
         const charts = b.charts === false ? {} : await embedCharts(candles, data, scope, typeof b.tz === 'string' ? b.tz : 'UTC');
         const ticks = b.charts === false || b.ticks === false ? {} : embedTicks(candles, data, typeof b.tz === 'string' ? b.tz : 'UTC');
         let chartLib = null;
         if (Object.keys(charts).length) try { chartLib = String(await candles.lib()); } catch { /* no internet and never downloaded: the charts say so */ }
+        if (ensureBuilt) await ensureBuilt();
         const html = buildSnapshot(distDir, data, meta(null, { scope, label: String(b.label || '').slice(0, 80), hideMoney: !!b.hideMoney, snapshot: true, sharedBy: by ? String(by).split(/\s+/)[0] : '', images: embedImages(imgDir, data), charts, chartLib, ticks }));
         const name = `roninflow-${(scope.kind === 'page' ? scope.label || 'page' : 'journal').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${new Date().toISOString().slice(0, 10)}.html`;
         res.statusCode = 200;
